@@ -13,7 +13,8 @@ public sealed class AppModel
     public AppModel(AppSettings settings) => Settings = settings;
 
     public AppSettings Settings { get; }
-    public HistoryBuffer History { get; } = new();
+    public HistoryBuffer History { get; } = new();   // pelne probki, 30 min
+    public HistoryStore Store { get; } = new();      // minutowe, 7 dni, zapisywane na dysk
     public SensorSnapshot Snapshot { get; private set; } = new();
     public IReadOnlyList<SensorInfo> Sensors { get; private set; } = Array.Empty<SensorInfo>();
     public int? WanMs { get; private set; }
@@ -38,9 +39,19 @@ public sealed class AppModel
         foreach (var s in sensors)
             if (s.Value is float v) values.TryAdd(s.Key, v);
         if (wanMs is int ms) values[WanKey] = ms;
-        History.Add(new HistorySample(DateTime.UtcNow, values));
+        var now = DateTime.UtcNow;
+        History.Add(new HistorySample(now, values));
+        Store.Add(now, values, Settings.PinnedSensors, Settings.SaveHistory);
 
         DataChanged?.Invoke();
+    }
+
+    // Na starcie: wykresy sprzed restartu, takze te krotkie
+    public void LoadHistory()
+    {
+        if (!Settings.SaveHistory) return;
+        Store.Load();
+        foreach (var sample in Store.RecentAsSamples(HistoryBuffer.MaxRetention)) History.Add(sample);
     }
 
     public void NotifySettingsChanged() => SettingsChanged?.Invoke();

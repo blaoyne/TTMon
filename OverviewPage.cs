@@ -8,7 +8,11 @@ namespace TTMon;
 // klawiszem).
 public sealed class OverviewPage : ScrollableControl
 {
-    private static readonly int[] Ranges = { 3, 10, 30 };
+    public static readonly int[] Ranges = { 3, 10, 30, 24 * 60, 7 * 24 * 60 }; // minuty
+
+    private static string RangeText(int minutes) =>
+        minutes < 60 ? $"{minutes} min"
+        : minutes == 24 * 60 ? Localization.Tr("24 godz.", "24 h") : Localization.Tr("7 dni", "7 days");
 
     private readonly AppModel _model;
     private readonly Segmented _range;
@@ -26,7 +30,7 @@ public sealed class OverviewPage : ScrollableControl
         AutoScroll = true;
         AccessibleName = Localization.Tr("Podgląd", "Overview");
 
-        _range = new Segmented(Localization.Tr("Zakres czasu", "Time range"), Ranges.Select(m => $"{m} min").ToArray());
+        _range = new Segmented(Localization.Tr("Zakres czasu", "Time range"), Ranges.Select(RangeText).ToArray());
         _range.SetSelected(Array.IndexOf(Ranges, model.Settings.OverviewMinutes));
         _range.Picked += i =>
         {
@@ -101,7 +105,7 @@ public sealed class OverviewPage : ScrollableControl
         }
 
         var ago = _hover is float h ? TimeSpan.FromSeconds((1 - h) * window.TotalSeconds) : TimeSpan.Zero;
-        Ui.Draw(g, AgoText(ago), Ui.Number(this, 24), title, Ui.P.Fg);
+        Ui.Draw(g, AgoText(ago, window), Ui.Number(this, 24), title, Ui.P.Fg);
 
         var c = Columns();
         int laneH = LaneHeight, y = HeaderHeight + scroll;
@@ -115,8 +119,24 @@ public sealed class OverviewPage : ScrollableControl
 
         var axis = new Rectangle(c.ChartX, y + S(6), c.ChartW, S(18));
         var small = Ui.Text(this, 12);
-        Ui.Draw(g, $"-{minutes} min", small, axis, Ui.P.Muted);
-        Ui.Draw(g, minutes == 3 ? "-90 s" : $"-{minutes / 2} min", small, axis, Ui.P.Muted, Ui.Center);
+        if (ChartPainter.IsLong(window))
+        {
+            var now = DateTime.UtcNow;
+            var lastX = int.MinValue / 2;
+            foreach (var (utc, label) in ChartPainter.Ticks(window))
+            {
+                var x = c.ChartX + (int)((1 - (now - utc) / window) * c.ChartW);
+                // Podpis przy samej krawedzi nie miesci sie albo wchodzi na "teraz"
+                if (x < c.ChartX + S(16) || x > c.ChartX + c.ChartW - S(58) || x - lastX < S(44)) continue;
+                lastX = x;
+                Ui.Draw(g, label, small, new Rectangle(x - S(30), axis.Y, S(60), axis.Height), Ui.P.Muted, Ui.Center);
+            }
+        }
+        else
+        {
+            Ui.Draw(g, $"-{minutes} min", small, axis, Ui.P.Muted);
+            Ui.Draw(g, minutes == 3 ? "-90 s" : $"-{minutes / 2} min", small, axis, Ui.P.Muted, Ui.Center);
+        }
         Ui.Draw(g, Localization.Tr("teraz", "now"), small, axis, Ui.P.Muted, Ui.Right);
 
         if (_hover is float hover)
@@ -139,7 +159,7 @@ public sealed class OverviewPage : ScrollableControl
         var chart = new RectangleF(c.ChartX, y + S(10), c.ChartW, laneH - S(20));
         var stats = ChartPainter.Draw(g, chart, _model, key, window, S(2), area: true);
 
-        float? value = ago == TimeSpan.Zero ? Current(key) : ChartPainter.ValueAt(_model.History, key, DateTime.UtcNow - ago);
+        float? value = ago == TimeSpan.Zero ? Current(key) : ChartPainter.ValueAt(_model, key, DateTime.UtcNow - ago, window);
         var dot = value is float d && stats.HasData ? _model.ColorOf(key, d, stats.Min, stats.Max) : Ui.P.Track;
         Ui.FillCircle(g, c.NameX + S(5), y + laneH / 2f, S(4.5f), dot);
         TextRenderer.DrawText(g, name, Ui.Text(this, 14), new Rectangle(c.NameX + S(19), y + S(4), c.ValueX - c.NameX - S(27), laneH - S(8)), Ui.P.Fg,
@@ -169,8 +189,15 @@ public sealed class OverviewPage : ScrollableControl
     private float? Current(string key) =>
         _model.History.Samples.Count > 0 && _model.History.Samples[^1].Values.TryGetValue(key, out var v) ? v : null;
 
-    private static string AgoText(TimeSpan ago)
+    private static string AgoText(TimeSpan ago, TimeSpan window)
     {
+        if (ChartPainter.IsLong(window) && ago > TimeSpan.Zero)
+        {
+            var t = DateTime.Now - ago;
+            return t.Date == DateTime.Today ? Localization.Tr($"Dziś, {t:HH:mm}", $"Today, {t:HH:mm}")
+                : t.Date == DateTime.Today.AddDays(-1) ? Localization.Tr($"Wczoraj, {t:HH:mm}", $"Yesterday, {t:HH:mm}")
+                : $"{t.Day}.{t.Month:00}, {t:HH:mm}";
+        }
         int s = (int)ago.TotalSeconds;
         if (s < 1) return Localization.Tr("Teraz", "Now");
         var text = s < 60 ? $"{s} s" : $"{s / 60} min {s % 60:00} s";

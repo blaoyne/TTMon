@@ -1,8 +1,9 @@
 namespace TTMon;
 
 // Jedna probka: wartosci wszystkich czujnikow (klucz -> wartosc), razem z WAN
-// pod kluczem AppModel.WanKey.
-public sealed record HistorySample(DateTime Timestamp, IReadOnlyDictionary<string, float> Values);
+// pod kluczem AppModel.WanKey. Coarse = srednia z minuty odtworzona z dysku po
+// restarcie, a nie pojedynczy odczyt.
+public sealed record HistorySample(DateTime Timestamp, IReadOnlyDictionary<string, float> Values, bool Coarse = false);
 
 public readonly record struct SensorStats(float Min, float Max, float Avg);
 

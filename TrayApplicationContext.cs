@@ -34,6 +34,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _model = new AppModel(_settings) { NetworkAdapters = _sensorReader.GetNetworkAdapterNames };
         (_model.CpuName, _model.GpuName) = _sensorReader.GetHardwareNames();
         _model.SettingsChanged += OnSettingsChanged;
+        _model.LoadHistory();
 
         // Samo-naprawa autostartu: biezaca sciezka .exe i ustawienia zadania
         AutostartManager.RepairInBackground();
@@ -56,6 +57,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _timer.Start();
 
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionEnding += OnSessionEnding;
 
         if (SessionGuard.PreviousSessionCrashed)
         {
@@ -178,6 +180,9 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
+    // Wylogowanie/zamkniecie systemu: dopisz ostatnia, niepelna minute wykresow
+    private void OnSessionEnding(object sender, SessionEndingEventArgs e) => _model.Store.Close(_settings.SaveHistory);
+
     private async Task RefreshAsync()
     {
         if (_exiting || DateTime.UtcNow.Ticks < Interlocked.Read(ref _pausedUntilTicks)) return;
@@ -268,6 +273,8 @@ public sealed class TrayApplicationContext : ApplicationContext
         _exiting = true;
         _timer.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionEnding -= OnSessionEnding;
+        _model.Store.Close(_settings.SaveHistory);
 
         // Najpierw okna (zapisuja pozycje i cofaja niezapisane ustawienia), dopiero
         // potem to, z czego korzystaja

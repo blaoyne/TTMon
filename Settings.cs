@@ -94,6 +94,9 @@ public class AppSettings
     public int[]? MainWindowBounds { get; set; }
     public int OverviewMinutes { get; set; } = 3;
 
+    // Minutowa historia wykresow na dysku (HistoryStore)
+    public bool SaveHistory { get; set; } = true;
+
     // Do 0.22 WAN dokladal sie do podgladu sam, bez wpisu na liscie. Od 0.23
     // to zwykly wpis (gwiazdka), wiec raz dopisujemy go do starych ustawien.
     public bool WanPinMigrated { get; set; }
@@ -170,7 +173,7 @@ public class AppSettings
         DetailsOpacityPercent = Math.Clamp(DetailsOpacityPercent, 40, 100);
         if (!(TempGradientMaxC > TempGradientMinC)) TempGradientMaxC = TempGradientMinC + 1;
         if (WanGradientMaxMs <= WanGradientMinMs) WanGradientMaxMs = WanGradientMinMs + 1;
-        if (OverviewMinutes is not (3 or 10 or 30)) OverviewMinutes = 3;
+        if (!OverviewPage.Ranges.Contains(OverviewMinutes)) OverviewMinutes = 3;
         if (MainWindowBounds is { Length: not 4 }) MainWindowBounds = null;
 
         IconSource ??= ShowCpu ? TTMon.IconSource.Cpu : ShowGpu ? TTMon.IconSource.Gpu
@@ -220,7 +223,7 @@ public class AppSettings
         nameof(PreferredCpuVendor), nameof(PreferredGpuVendor), nameof(IconSize),
         nameof(TrayFont), nameof(DetailsAlwaysOnTop), nameof(DetailsWindowEdgeStick),
         nameof(IconOutline), nameof(IconBackgroundPlate), nameof(IconColorMode),
-        nameof(DarkMode), nameof(Language), nameof(ShowSplash), nameof(EnableLogging),
+        nameof(DarkMode), nameof(Language), nameof(ShowSplash), nameof(EnableLogging), nameof(SaveHistory),
         nameof(IconSource), nameof(DetailsOpacityPercent), nameof(WanPingHost), nameof(TempGradientMinC),
         nameof(TempGradientMaxC), nameof(WanGradientMinMs), nameof(WanGradientMaxMs),
     };

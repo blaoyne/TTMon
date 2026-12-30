@@ -1,5 +1,14 @@
 # Dziennik zmian TTMon
 
+## 1.1.0
+### Dodano
+- **Historia wykresow na dysku** - czujniki z gwiazdka zapisuja sie co minute (min,
+  maks, srednia) i wracaja po restarcie programu. Pliki dzienne w
+  %APPDATA%\TTMon\history, kasowane po 30 dniach. Wylacznik: Ustawienia -> Program
+  -> "Pamietaj wykresy po restarcie".
+- **Zakresy 24 godz. i 7 dni** w Podgladzie. Linia to srednia, jasniejszy pas
+  siega od minimum do maksimum; na osi sa godziny albo daty.
+
 ## 1.0.0
 Pierwsze wydanie bez "beta": nowy wyglad z 0.23 i poprawki stabilnosci z 0.22.
 ### Dodano

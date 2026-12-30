@@ -42,7 +42,7 @@ administrator, wtedy F5 tez dziala z podniesionymi uprawnieniami od razu.
   boczne krawedzie (szerzej = dluzsza historia, do 30 min), dwuklik otwiera okno
   glowne, prawy klik daje menu.
 - **Okno glowne** ma cztery strony (Ctrl+1 do Ctrl+4, Esc zamyka):
-  - *Podglad*: jeden pas na czujnik, wspolna os czasu 3/10/30 min. Kursor na
+  - *Podglad*: jeden pas na czujnik, wspolna os czasu: 3/10/30 min, 24 godz. albo 7 dni. Kursor na
     dowolnym wykresie pokazuje wartosci wszystkich czujnikow z tej samej chwili.
     Kolejnosc zmienia sie przeciagajac pas za nazwe.
   - *Czujniki*: wszystko, co zglasza komputer, pogrupowane wedlug urzadzen, z
@@ -56,12 +56,15 @@ administrator, wtedy F5 tez dziala z podniesionymi uprawnieniami od razu.
 - **Kolor** oznacza wartosc: od niebieskiego (chlodno) do czerwonego (goraco).
   Progi dla temperatur i WAN ustawia sie w Ustawieniach, procenty licza sie od
   0 do 100, pozostale czujniki wedlug wartosci widocznych na wykresie.
+- **Historia wykresow** (domyslnie wlaczona): czujniki z gwiazdka, jedna probka na
+  minute, %APPDATA%\TTMon\history. Pliki starsze niz 30 dni kasuja sie same.
 - **Plik CSV** (domyslnie wylaczony): %APPDATA%\TTMon\readings.csv, srednik jako
   separator, otwiera sie w Excelu. Rosnie bez ograniczen.
 
 ## Budowa kodu
 - `AppModel` - wspolny stan (ustawienia, ostatni odczyt, historia) i zdarzenia
 - `TrayApplicationContext` - ikona, timer odczytow, otwieranie okien
+- `HistoryBuffer` (pelne probki, 30 min), `HistoryStore` (minutowe, na dysku)
 - `SensorReader`, `NicReader`, `WanMonitor` - pomiary (watek roboczy)
 - `MainForm`, `OverviewPage`, `SensorsPage`, `SettingsPage`, `WidgetForm` - okna
 - `Ui`, `Controls`, `ChartPainter` - kolory motywow, kontrolki, wykresy

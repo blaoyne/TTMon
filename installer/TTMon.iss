@@ -22,7 +22,7 @@
 ; kompilacje - zostawiona zakomentowana domyslnie.
 
 #define MyAppName "TTMon"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Blaoyne"
 #define MyAppExeName "TTMon.exe"
 

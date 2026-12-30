@@ -142,6 +142,7 @@ public sealed class SettingsPage : Control
         _body.Header(0, "Program");
         _body.Row(0, Tr("Uruchamiaj z Windows", "Start with Windows"), _autostart, () => AutostartChanged);
         _body.Row(0, Tr("Ekran powitalny", "Splash screen"), Switch(() => Set.ShowSplash, v => Set.ShowSplash = v), nameof(AppSettings.ShowSplash));
+        _body.Row(0, Tr("Pamiętaj wykresy po restarcie", "Keep charts after a restart"), Switch(() => Set.SaveHistory, v => Set.SaveHistory = v), nameof(AppSettings.SaveHistory));
         _body.Row(0, Tr("Zapisuj odczyty do pliku CSV", "Log readings to a CSV file"), Switch(() => Set.EnableLogging, v => Set.EnableLogging = v), nameof(AppSettings.EnableLogging));
 
         LoadValues();
