@@ -14,6 +14,12 @@ public static class EmbeddedFontLoader
 {
     private static readonly Dictionary<string, FontFamily?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
+    // Kolekcje MUSZA zyc tak dlugo jak czcionki z nich pochodzace. Trzymane tylko
+    // w zmiennej lokalnej byly sprzatane przez GC w losowym momencie, a dalsze
+    // rysowanie taka czcionka to siegniecie do pamieci, ktorej GDI+ juz nie
+    // gwarantuje.
+    private static readonly List<PrivateFontCollection> KeepAlive = new();
+
     public static FontFamily? Load(string fileName)
     {
         if (Cache.TryGetValue(fileName, out var cached)) return cached;
@@ -44,6 +50,7 @@ public static class EmbeddedFontLoader
 
                     var collection = new PrivateFontCollection();
                     collection.AddMemoryFont(handle, bytes.Length);
+                    KeepAlive.Add(collection);
 
                     if (collection.Families.Length > 0)
                         family = collection.Families[0];

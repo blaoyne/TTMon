@@ -1,275 +1,285 @@
+using Microsoft.Win32;
+
 namespace TTMon;
 
-// Serce aplikacji - bez glownego okna (ApplicationContext zamiast Form).
-// Trzyma NotifyIcon, timer odswiezania i wszystkie trzy zrodla danych.
+// Serce aplikacji: ikona w trayu, timer odczytow i otwieranie okien. Dane i
+// ustawienia trzyma AppModel, okna tylko je pokazuja.
 public sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly AppSettings _settings;
+    private readonly AppModel _model;
     private readonly SensorReader _sensorReader;
-    private readonly WanMonitor _wanMonitor;
+    private readonly WanMonitor _wanMonitor = new();
     private readonly NotifyIcon _trayIcon;
     private readonly System.Windows.Forms.Timer _timer;
 
-    private SensorSnapshot _lastSnapshot = new();
-    private int? _lastWanLatencyMs;
-    private readonly HistoryBuffer _history = new();
-
-    private readonly ToolStripMenuItem _infoMenuItem;
-    private readonly ToolStripMenuItem _sensorsMenuItem;
-    private readonly ToolStripMenuItem _settingsMenuItem;
-    private readonly ToolStripMenuItem _exitMenuItem;
-
-    // KAZDE z tych okien moze byc otwarte tylko RAZ naraz - kolejne klikniecie
-    // aktywuje juz otwarte zamiast tworzyc nowe. Bez tego (poprzedni blad):
-    // ShowDialog() blokuje watek UI WLASNA, zagniezdzona petla komunikatow,
-    // ale ta petla DALEJ obsluguje klikniecia w ikone trayu - kazde kolejne
-    // klikniecie w trakcie otwierania otwieralo NASTEPNE okno wewnatrz
-    // poprzedniego, w nieskonczonosc. Rozwiazanie: niemodalne Show() (nie
-    // ShowDialog()) + trzymanie jednej referencji per typ okna.
-    private DetailsForm? _detailsForm;
-    private InfoForm? _infoForm;
-    private SensorsForm? _sensorsForm;
-    private SettingsForm? _settingsForm;
+    // Kazde okno istnieje najwyzej raz - kolejne klikniecie je aktywuje
+    private MainForm? _main;
+    private WidgetForm? _widget;
 
     public TrayApplicationContext()
     {
         _settings = AppSettings.Load();
         Localization.CurrentLanguage = _settings.Language;
+        GradientPalette.CurrentPreset = _settings.GradientPreset;
+        Ui.SetTheme(_settings.DarkMode);
 
         _sensorReader = new SensorReader(_settings);
-        _wanMonitor = new WanMonitor();
-
-        // Samo-naprawa: jesli autostart jest wlaczony, odswiezamy zadanie na
-        // BIEZACA sciezke .exe przy kazdym starcie. Bez tego przeniesienie
-        // programu (nowy build, przeinstalowanie w innym miejscu) zostawia
-        // zadanie wskazujace na stary, martwy plik.
-        if (AutostartManager.IsEnabled())
-            AutostartManager.SetEnabled(true);
-
-        var splashImage = BrandingImage.Load();
-        if (_settings.ShowSplash && splashImage != null)
+        if (!_settings.SetupCompleted)
         {
-            var splash = new SplashForm(splashImage);
-            splash.Show(); // niemodalny - reszta inicjalizacji (tray, timer) leci od razu obok
+            using var wizard = new SetupWizardForm(_sensorReader, _settings);
+            wizard.ShowDialog();
         }
 
-        _infoMenuItem = new ToolStripMenuItem(Localization.T("info"), null, OnInfoClicked);
-        _sensorsMenuItem = new ToolStripMenuItem(Localization.T("sensors"), null, OnSensorsClicked);
-        _settingsMenuItem = new ToolStripMenuItem(Localization.T("settings"), null, OnSettingsClicked);
-        _exitMenuItem = new ToolStripMenuItem(Localization.T("exit"), null, OnExitClicked);
+        _model = new AppModel(_settings) { NetworkAdapters = _sensorReader.GetNetworkAdapterNames };
+        (_model.CpuName, _model.GpuName) = _sensorReader.GetHardwareNames();
+        _model.SettingsChanged += OnSettingsChanged;
 
-        var menu = new ContextMenuStrip();
-        menu.Items.Add(_infoMenuItem);
-        menu.Items.Add(_sensorsMenuItem);
-        menu.Items.Add(_settingsMenuItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_exitMenuItem);
+        // Samo-naprawa autostartu: biezaca sciezka .exe i ustawienia zadania
+        AutostartManager.RepairInBackground();
+
+        if (_settings.ShowSplash && BrandingImage.Load() is Image splash)
+            new SplashForm(splash).Show();
 
         _trayIcon = new NotifyIcon
         {
             Visible = true,
-            ContextMenuStrip = menu,
+            ContextMenuStrip = new ContextMenuStrip(),
             Icon = TrayIconRenderer.Render("...", Color.Gray, _settings.IconSize, _settings.TrayFont, _settings.IconOutline, _settings.IconBackgroundPlate, _settings.IconColorMode),
             Text = AppInfo.AppName,
         };
-        _trayIcon.MouseClick += OnTrayIconMouseClick;
+        _trayIcon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleWidget(); };
+        BuildMenu();
 
         _timer = new System.Windows.Forms.Timer { Interval = _settings.RefreshIntervalMs };
         _timer.Tick += async (_, _) => await RefreshAsync();
         _timer.Start();
 
-        // Pierwsze odswiezenie od razu, bez czekania na pierwszy tick timera
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+        if (SessionGuard.PreviousSessionCrashed)
+        {
+            _trayIcon.BalloonTipClicked += (_, _) => AppLog.OpenFolder();
+            _trayIcon.ShowBalloonTip(10000, AppInfo.AppName, Localization.Tr("Poprzednim razem TTMon zakończył się niespodziewanie. Kliknij, aby otworzyć folder z logami.", "TTMon ended unexpectedly last time. Click to open the log folder."), ToolTipIcon.Warning);
+        }
+
+        // Pierwszy odczyt od razu, bez czekania na pierwszy tick timera
         _ = RefreshAsync();
+    }
+
+    // ---- Menu i okna -------------------------------------------------------
+
+    private void BuildMenu()
+    {
+        var menu = _trayIcon.ContextMenuStrip!;
+        menu.Items.Clear();
+        ToolStripMenuItem Item(string text, Action action) => new(text, null, (_, _) => action());
+        menu.Items.Add(Item(Localization.Tr("Mini okienko", "Mini window"), ToggleWidget));
+        var open = Item(Localization.Tr("Otwórz TTMon", "Open TTMon"), () => OpenMain(MainPage.Overview));
+        open.Font = new Font(menu.Font, FontStyle.Bold);
+        menu.Items.Add(open);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item(Localization.Tr("Czujniki", "Sensors"), () => OpenMain(MainPage.Sensors)));
+        menu.Items.Add(Item(Localization.Tr("Ustawienia", "Settings"), () => OpenMain(MainPage.Settings)));
+        menu.Items.Add(Item("Info", () => OpenMain(MainPage.Info)));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item(Localization.Tr("Zakończ", "Exit"), Exit));
+        Ui.StyleMenu(menu);
+    }
+
+    private void OpenMain(MainPage page)
+    {
+        if (_main is { IsDisposed: false })
+        {
+            if (_main.WindowState == FormWindowState.Minimized) _main.WindowState = FormWindowState.Normal;
+            _main.Show(page);
+            _main.Activate();
+            return;
+        }
+
+        var form = new MainForm(_model, page);
+        form.FormClosed += (_, _) => { if (_main == form) _main = null; };
+        form.SettingsSaved += OnSettingsSaved;
+        _main = form;
+        form.Show();
+        form.Activate();
+    }
+
+    private void ToggleWidget()
+    {
+        if (_widget is { IsDisposed: false })
+        {
+            _widget.Close();
+            return;
+        }
+        var form = new WidgetForm(_model);
+        form.FormClosed += (_, _) => { if (_widget == form) _widget = null; };
+        form.MainRequested += () => OpenMain(MainPage.Overview);
+        _widget = form;
+        form.Show();
+        form.Activate();
+    }
+
+    // Zmiana "na zywo" na stronie Ustawienia albo jej cofniecie
+    private void OnSettingsChanged()
+    {
+        GradientPalette.CurrentPreset = _settings.GradientPreset;
+        if (_settings.DarkMode != Ui.IsDark)
+        {
+            Ui.SetTheme(_settings.DarkMode);
+            Ui.StyleMenu(_trayIcon.ContextMenuStrip!);
+        }
+        UpdateTrayIcon();
+    }
+
+    private void OnSettingsSaved()
+    {
+        if (_settings.Language == Localization.CurrentLanguage) return;
+
+        // Teksty sa wpisane w kontrolki przy budowie, wiec nowy jezyk = nowe okna
+        Localization.CurrentLanguage = _settings.Language;
+        BuildMenu();
+        UpdateTrayIcon();
+        _main?.BeginInvoke(() =>
+        {
+            var page = _main.Page;
+            _main.Close();
+            OpenMain(page);
+            if (_widget != null) { ToggleWidget(); ToggleWidget(); }
+        });
+    }
+
+    // ---- Odczyty -------------------------------------------------------------
+
+    // Zabezpieczenie przed nakladaniem sie odswiezen: odczyt sprzetu + ping WAN
+    // moga razem trwac dluzej niz RefreshIntervalMs.
+    private bool _refreshInProgress;
+    private bool _exiting;
+    private bool _keysMigrated;
+    private DateTime _refreshStarted;
+
+    // Do tej chwili nie dotykamy sprzetu: tuz po wybudzeniu sterowniki dopiero
+    // wstaja i odczyt w tym momencie to proszenie sie o blad w sterowniku.
+    // Zdarzenie zasilania przychodzi na innym watku, stad Interlocked.
+    private long _pausedUntilTicks;
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            AppLog.Info("usypianie - wstrzymuje odczyty");
+            // Z terminem, nie "na zawsze": zdarzenie wybudzenia czasem nie przychodzi
+            Interlocked.Exchange(ref _pausedUntilTicks, DateTime.UtcNow.AddMinutes(2).Ticks);
+        }
+        else if (e.Mode == PowerModes.Resume)
+        {
+            AppLog.Info("wybudzenie - wznawiam odczyty za 10 s");
+            Interlocked.Exchange(ref _pausedUntilTicks, DateTime.UtcNow.AddSeconds(10).Ticks);
+        }
     }
 
     private async Task RefreshAsync()
     {
-        _lastSnapshot = _sensorReader.Read();
+        if (_exiting || DateTime.UtcNow.Ticks < Interlocked.Read(ref _pausedUntilTicks)) return;
+        if (_refreshInProgress)
+        {
+            if (DateTime.UtcNow - _refreshStarted > TimeSpan.FromSeconds(30))
+                AppLog.Error("odswiezanie", new TimeoutException("odczyt sprzetu trwa ponad 30 s - sterownik wisi?"));
+            return;
+        }
+        _refreshInProgress = true;
+        _refreshStarted = DateTime.UtcNow;
 
-        if (_settings.ShowWan)
-            _lastWanLatencyMs = await _wanMonitor.MeasureLatencyMsAsync(_settings.WanPingHost);
+        try
+        {
+            // Odczyt sprzetu jest wolny i blokujacy (setki ms), wiec idzie na
+            // watku roboczym; na watek UI wraca gotowy wynik.
+            var sensorsTask = Task.Run(() => _sensorReader.ReadAll());
+            var wanTask = _model.MeasuresWan ? _wanMonitor.MeasureLatencyMsAsync(_settings.WanPingHost) : null;
 
-        var motherboardSensors = _sensorReader.GetMotherboardSensors();
-        // Niektore plyty maja WIECEJ NIZ JEDEN sensor o tej samej nazwie (np.
-        // "Chipset" jako napiecie ORAZ jako osobna temperatura) - sama nazwa
-        // nie jest unikalnym kluczem. GroupBy+First zamiast ToDictionary,
-        // ktore rzucaloby wyjatek na pierwszym duplikacie.
-        var motherboardDict = motherboardSensors
-            .Where(s => s.Value.HasValue)
-            .GroupBy(s => $"{s.Name} ({s.Unit})")
-            .ToDictionary(g => g.Key, g => g.First().Value!.Value);
+            var (snapshot, sensors) = await sensorsTask;
+            int? wan = wanTask != null ? await wanTask : null;
+            if (_exiting) return;
 
-        _history.Add(new HistorySample(
-            DateTime.UtcNow,
-            _lastSnapshot.CpuTempC,
-            _lastSnapshot.GpuTempC,
-            _lastSnapshot.VrmTempC,
-            _lastSnapshot.CpuFanRpm,
-            _lastWanLatencyMs,
-            motherboardDict));
+            if (!_keysMigrated)
+            {
+                _keysMigrated = true;
+                _settings.MigrateUnitlessKeys(sensors);
+            }
 
-        if (_settings.EnableLogging)
-            ReadingsLogger.Log(DateTime.Now, _lastSnapshot.CpuTempC, _lastSnapshot.GpuTempC, _lastSnapshot.VrmTempC, _lastWanLatencyMs);
+            _model.Push(snapshot, sensors, wan);
 
-        UpdateTrayIcon();
+            if (_settings.EnableLogging)
+                ReadingsLogger.Log(DateTime.Now, snapshot.CpuTempC, snapshot.GpuTempC, snapshot.VrmTempC, wan);
+
+            UpdateTrayIcon();
+        }
+        catch (Exception ex)
+        {
+            // Pojedynczy nieudany odczyt nie moze wywalic calej appki - przy
+            // najblizszym ticku probujemy od nowa.
+            AppLog.Error("odswiezanie", ex);
+        }
+        finally
+        {
+            _refreshInProgress = false;
+            SessionGuard.Heartbeat();
+        }
     }
+
+    // ---- Ikona -------------------------------------------------------------
 
     private void UpdateTrayIcon()
     {
-        // Priorytet wyswietlania w ikonie: CPU > GPU > VRM > WAN (tylko jedna
-        // wartosc miesci sie sensownie w malej ikonie) - reszta trafia do
-        // tooltipa, a wszystkie razem do okienka podgladu (klik lewym).
-        string iconText;
-        Color iconColor;
-
-        if (_settings.ShowCpu && _lastSnapshot.CpuTempC is float cpu)
-        {
-            iconText = $"{MathF.Round(cpu)}";
-            var t = GradientPalette.Normalize(cpu, _settings.TempGradientMinC, _settings.TempGradientMaxC);
-            iconColor = GradientPalette.Sample(t);
-        }
-        else if (_settings.ShowGpu && _lastSnapshot.GpuTempC is float gpu)
-        {
-            iconText = $"{MathF.Round(gpu)}";
-            var t = GradientPalette.Normalize(gpu, _settings.TempGradientMinC, _settings.TempGradientMaxC);
-            iconColor = GradientPalette.Sample(t);
-        }
-        else if (_settings.ShowVrm && _lastSnapshot.VrmTempC is float vrm)
-        {
-            iconText = $"{MathF.Round(vrm)}";
-            var t = GradientPalette.Normalize(vrm, _settings.TempGradientMinC, _settings.TempGradientMaxC);
-            iconColor = GradientPalette.Sample(t);
-        }
-        else if (_settings.ShowWan)
-        {
-            iconText = _lastWanLatencyMs?.ToString() ?? "--";
-            var t = GradientPalette.Normalize(
-                _lastWanLatencyMs ?? _settings.WanGradientMinMs,
-                _settings.WanGradientMinMs, _settings.WanGradientMaxMs);
-            iconColor = GradientPalette.Sample(t);
-        }
-        else
-        {
-            iconText = "-";
-            iconColor = Color.Gray;
-        }
-
-        var oldIcon = _trayIcon.Icon;
-        _trayIcon.Icon = TrayIconRenderer.Render(iconText, iconColor, _settings.IconSize, _settings.TrayFont, _settings.IconOutline, _settings.IconBackgroundPlate, _settings.IconColorMode);
-        oldIcon?.Dispose();
-
+        if (_exiting) return;
+        var (text, color) = _model.Icon();
+        var old = _trayIcon.Icon;
+        _trayIcon.Icon = TrayIconRenderer.Render(text, color, _settings.IconSize, _settings.TrayFont, _settings.IconOutline, _settings.IconBackgroundPlate, _settings.IconColorMode);
+        TrayIconRenderer.ReleaseIcon(old);
         _trayIcon.Text = BuildTooltip();
     }
 
+    // Twardy limit NotifyIcon.Text w .NET 6+
+    private const int MaxTooltipLength = 127;
+
     private string BuildTooltip()
     {
-        // Kolejnosc CELOWA: WAN przed FAN. Gdy trzeba cokolwiek uciac (patrz
-        // nizej), leci od konca listy - FAN (najnowszy, najmniej krytyczny)
-        // znika pierwszy, WAN zostaje.
+        // Kolejnosc celowa: gdy tekst sie nie miesci, znikaja cale wpisy od konca
+        var s = _model.Snapshot;
         var parts = new List<string>();
-        if (_settings.ShowCpu)
-            parts.Add($"CPU: {(_lastSnapshot.CpuTempC is float c ? $"{c:0}\u00b0C" : "n/a")}");
-        if (_settings.ShowGpu)
-            parts.Add($"GPU: {(_lastSnapshot.GpuTempC is float g ? $"{g:0}\u00b0C" : "n/a")}");
-        if (_settings.ShowVrm)
-            parts.Add($"VRM: {(_lastSnapshot.VrmTempC is float v ? $"{v:0}\u00b0C" : "n/a")}");
-        if (_settings.ShowWan)
-            parts.Add($"WAN: {(_lastWanLatencyMs is int ms ? $"{ms} ms" : Localization.T("wan_offline"))}");
-        if (_settings.ShowCpuFan)
-            parts.Add($"FAN: {(_lastSnapshot.CpuFanRpm is float f ? $"{f:0} RPM" : "n/a")}");
+        if (_settings.ShowCpu) parts.Add($"CPU: {(s.CpuTempC is float c ? $"{c:0}\u00b0C" : "n/a")}");
+        if (_settings.ShowGpu) parts.Add($"GPU: {(s.GpuTempC is float g ? $"{g:0}\u00b0C" : "n/a")}");
+        if (_settings.ShowVrm) parts.Add($"VRM: {(s.VrmTempC is float v ? $"{v:0}\u00b0C" : "n/a")}");
+        if (_model.MeasuresWan) parts.Add($"WAN: {(_model.WanMs is int ms ? $"{ms} ms" : Localization.Tr("brak", "n/a"))}");
+        if (_settings.ShowCpuFan) parts.Add($"FAN: {(s.CpuFanRpm is float f ? $"{f:0} RPM" : "n/a")}");
+        if (_settings.ShowCpuLoad) parts.Add($"{Localization.Tr("Użycie CPU", "CPU usage")}: {(s.CpuLoadPercent is float l ? $"{l:0}%" : "n/a")}");
+        if (_settings.ShowNetworkThroughput)
+            parts.Add($"\u2193 {Speed(s.NetDownloadBps)}  \u2191 {Speed(s.NetUploadBps)}");
 
-        // NotifyIcon.Text ma TWARDY limit 63 znakow w WinForms. Poprzednio
-        // ucinalismy string w polowie ("text[..63]") - to zawsze obcinalo
-        // WAN, bo byl ostatni na liscie i limit sie wlasnie tam wyrabial po
-        // dodaniu CPU FAN. Teraz usuwamy CALE segmenty od konca (nie
-        // pojedyncze znaki w srodku slowa), az sie zmiesci - dzieki
-        // kolejnosci wyzej, to FAN znika jako pierwszy, nie WAN.
-        while (parts.Count > 0 && string.Join("  |  ", parts).Length > 63)
+        while (parts.Count > 0 && string.Join("  |  ", parts).Length > MaxTooltipLength)
             parts.RemoveAt(parts.Count - 1);
-
-        return string.Join("  |  ", parts);
+        return parts.Count > 0 ? string.Join("  |  ", parts) : AppInfo.AppName;
     }
 
-    private void OnTrayIconMouseClick(object? sender, MouseEventArgs e)
+    private string Speed(float? bps) => bps is float v ? $"{_model.Format(v, "B/s")} {_model.DisplayUnit("B/s")}" : "n/a";
+
+    private void Exit()
     {
-        if (e.Button != MouseButtons.Left) return;
-        ShowOrActivate(ref _detailsForm, () =>
-        {
-            var form = new DetailsForm(() => _lastSnapshot, () => _lastWanLatencyMs, () => _history.Snapshot(), _settings);
-            form.FormClosed += (_, _) => _detailsForm = null;
-            return form;
-        });
-    }
-
-    private void OnInfoClicked(object? sender, EventArgs e)
-    {
-        ShowOrActivate(ref _infoForm, () =>
-        {
-            var (cpuName, gpuName) = _sensorReader.GetHardwareNames();
-            var ramGb = SystemInfo.GetTotalRamGb();
-            var form = new InfoForm(cpuName, gpuName, ramGb, _settings);
-            form.FormClosed += (_, _) => _infoForm = null;
-            return form;
-        });
-    }
-
-    private void OnSensorsClicked(object? sender, EventArgs e)
-    {
-        ShowOrActivate(ref _sensorsForm, () =>
-        {
-            var form = new SensorsForm(() => _sensorReader.GetMotherboardSensors(), () => _history.Snapshot(), _settings);
-            form.FormClosed += (_, _) => _sensorsForm = null;
-            return form;
-        });
-    }
-
-    private void OnSettingsClicked(object? sender, EventArgs e)
-    {
-        if (_settingsForm != null && !_settingsForm.IsDisposed)
-        {
-            _settingsForm.Activate();
-            return;
-        }
-
-        var form = new SettingsForm(_settings);
-        form.FormClosed += (_, _) =>
-        {
-            if (form.DialogResult == DialogResult.OK)
-            {
-                Localization.CurrentLanguage = _settings.Language;
-                _timer.Interval = _settings.RefreshIntervalMs;
-                _infoMenuItem.Text = Localization.T("info");
-                _sensorsMenuItem.Text = Localization.T("sensors");
-                _settingsMenuItem.Text = Localization.T("settings");
-                _exitMenuItem.Text = Localization.T("exit");
-                _ = RefreshAsync(); // od razu odswiez ikone - nowy rozmiar/gradient/kontur
-            }
-            _settingsForm = null;
-        };
-        _settingsForm = form;
-        form.Show();
-    }
-
-    // Wspolny wzorzec dla okien bez dodatkowej logiki po zamknieciu (Details/
-    // Info/Sensory) - jesli juz otwarte, tylko aktywuje; inaczej tworzy przez
-    // podana fabryke (ktora sama podpina czyszczenie referencji po zamknieciu).
-    private static void ShowOrActivate<TForm>(ref TForm? field, Func<TForm> factory) where TForm : Form
-    {
-        if (field != null && !field.IsDisposed)
-        {
-            field.Activate();
-            return;
-        }
-
-        field = factory();
-        field.Show();
-    }
-
-    private void OnExitClicked(object? sender, EventArgs e)
-    {
-        _trayIcon.Visible = false;
+        _exiting = true;
         _timer.Stop();
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+
+        // Najpierw okna (zapisuja pozycje i cofaja niezapisane ustawienia), dopiero
+        // potem to, z czego korzystaja
+        foreach (var form in Application.OpenForms.Cast<Form>().ToList())
+            form.Close();
+
+        _trayIcon.Visible = false;
+        var icon = _trayIcon.Icon;
+        _trayIcon.Icon = null;
+        TrayIconRenderer.ReleaseIcon(icon);
+        _trayIcon.Dispose();
         _sensorReader.Dispose();
-        Application.Exit();
+        ExitThread();
     }
 }

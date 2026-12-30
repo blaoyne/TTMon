@@ -20,3 +20,7 @@ installer/Output/
 # Lokalne ustawienia dewelopera (jesli kiedys skopiujesz tu settings.json
 # do testow) - to i tak normalnie zyje w %APPDATA%, nie w repo
 settings.local.json
+
+# Instalatory, archiwa i kopie wrzucone do folderu projektu
+*.exe
+*.zip

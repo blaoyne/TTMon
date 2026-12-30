@@ -1,29 +1,69 @@
 namespace TTMon;
 
-// Jeden uniwersalny gradient (nie zalezny od motywu Windows - patrz
-// TrayIconRenderer, kontrast zapewnia ciemna podkladka pod tekstem, nie
-// osobny zestaw kolorow per motyw): chlodny (niebieski) -> zielony ->
-// pomaranczowy (letni) -> czerwony -> purpurowy (gorący).
+public enum GradientPreset { Classic, Ocean, Fire, Grayscale }
+
+// Kilka gotowych presetow gradientu (nie pelny edytor kazdego stopnia z
+// osobna - to bylaby osobna, wieksza funkcja UI). CurrentPreset ustawiane raz
+// przy starcie appki i po kazdym zapisie ustawien (TrayApplicationContext) -
+// dzieki temu Sample(t) nie musi przyjmowac presetu jako argument, wiec
+// wszystkie dotychczasowe wywolania w calym projekcie dzialaja bez zmian.
 public static class GradientPalette
 {
-    private static readonly (float Pos, Color Color)[] Stops =
+    public static GradientPreset CurrentPreset { get; set; } = GradientPreset.Classic;
+
+    private static readonly (float Pos, Color Color)[] ClassicStops =
     {
-        (0.00f, ColorTranslator.FromHtml("#2196F3")), // chlodny - niebieski
-        (0.25f, ColorTranslator.FromHtml("#4CAF50")), // zielony
-        (0.50f, ColorTranslator.FromHtml("#FF9800")), // pomaranczowy
-        (0.75f, ColorTranslator.FromHtml("#F44336")), // czerwony
-        (1.00f, ColorTranslator.FromHtml("#9C27B0")), // purpurowy
+        (0.00f, ColorTranslator.FromHtml("#3D8BDB")), // chlodny - niebieski
+        (0.33f, ColorTranslator.FromHtml("#3FA86B")), // zielony
+        (0.66f, ColorTranslator.FromHtml("#E0A12E")), // bursztyn
+        (1.00f, ColorTranslator.FromHtml("#E0523F")), // czerwony
     };
 
-    // t w zakresie 0..1 - 0 = najzimniej, 1 = najgoreciej
+    private static readonly (float Pos, Color Color)[] OceanStops =
+    {
+        (0.00f, ColorTranslator.FromHtml("#01579B")), // ciemny granat
+        (0.30f, ColorTranslator.FromHtml("#0288D1")), // blekit
+        (0.60f, ColorTranslator.FromHtml("#00BCD4")), // cyjan
+        (0.85f, ColorTranslator.FromHtml("#26A69A")), // morski
+        (1.00f, ColorTranslator.FromHtml("#F44336")), // czerwony na sam koniec (ostrzegawczy)
+    };
+
+    private static readonly (float Pos, Color Color)[] FireStops =
+    {
+        (0.00f, ColorTranslator.FromHtml("#FFF176")), // jasny zolty
+        (0.30f, ColorTranslator.FromHtml("#FFB300")), // bursztyn
+        (0.60f, ColorTranslator.FromHtml("#FB8C00")), // pomaranczowy
+        (0.85f, ColorTranslator.FromHtml("#E53935")), // czerwony
+        (1.00f, ColorTranslator.FromHtml("#B71C1C")), // ciemna czerwien
+    };
+
+    private static readonly (float Pos, Color Color)[] GrayscaleStops =
+    {
+        (0.00f, ColorTranslator.FromHtml("#B0BEC5")), // jasny szary
+        (0.40f, ColorTranslator.FromHtml("#78909C")),
+        (0.70f, ColorTranslator.FromHtml("#455A64")),
+        (1.00f, ColorTranslator.FromHtml("#B71C1C")), // czerwony akcent na krytyczne wartosci
+    };
+
+    private static (float Pos, Color Color)[] StopsFor(GradientPreset preset) => preset switch
+    {
+        GradientPreset.Ocean => OceanStops,
+        GradientPreset.Fire => FireStops,
+        GradientPreset.Grayscale => GrayscaleStops,
+        _ => ClassicStops,
+    };
+
+    // t w zakresie 0..1 - 0 = najzimniej, 1 = najgoreciej. Uzywa CurrentPreset.
     public static Color Sample(float t)
     {
-        t = Math.Clamp(t, 0f, 1f);
+        var stops = StopsFor(CurrentPreset);
+        // NaN przechodzi przez Clamp bez zmian i konczy sie wyjatkiem w Color.FromArgb
+        t = float.IsFinite(t) ? Math.Clamp(t, 0f, 1f) : 0f;
 
-        for (int i = 0; i < Stops.Length - 1; i++)
+        for (int i = 0; i < stops.Length - 1; i++)
         {
-            var (posA, colorA) = Stops[i];
-            var (posB, colorB) = Stops[i + 1];
+            var (posA, colorA) = stops[i];
+            var (posB, colorB) = stops[i + 1];
             if (t >= posA && t <= posB)
             {
                 float span = posB - posA;
@@ -31,7 +71,7 @@ public static class GradientPalette
                 return Lerp(colorA, colorB, localT);
             }
         }
-        return Stops[^1].Color;
+        return stops[^1].Color;
     }
 
     // Normalizuje wartosc (np. temperature albo ms) do zakresu 0..1 na podstawie

@@ -1,10 +1,16 @@
 # TTMon
 
+Pelna historia zmian: [CHANGELOG.md](CHANGELOG.md)
+
 ## Zrzuty ekranu
 
-| Ikona w trayu | Ustawienia | Sensory | Podglad (wykresy) | O programie |
-|---|---|---|---|---|
-| ![Ikona w trayu](docs/screenshots/tray-icon.png) | ![Ustawienia](docs/screenshots/settings.png) | ![Sensory](docs/screenshots/sensors.png) | ![Podglad](docs/screenshots/details.png) | ![O programie](docs/screenshots/about.png) |
+![Podglad](docs/screenshots/overview.png)
+
+| Czujniki | Ustawienia (jasny motyw) | Mini okienko |
+|---|---|---|
+| ![Czujniki](docs/screenshots/sensors-page.png) | ![Ustawienia](docs/screenshots/settings-page.png) | ![Mini okienko](docs/screenshots/widget.png) |
+
+Zrzuty z danych przykladowych.
 
 ## Budowa
 ```
@@ -29,64 +35,37 @@ prawdziwe odczyty sensorow, zbuduj Release (`dotnet build -c Release`) i uruchom
 .exe recznie (Uruchom jako administrator) - lub uruchom cale VS Code jako
 administrator, wtedy F5 tez dziala z podniesionymi uprawnieniami od razu.
 
-## Funkcje
-- Tray: temperatura CPU, GPU, opoznienie WAN - kolor wg gradientu
-- Rozmiar tekstu w ikonie: Maly/Sredni/Duzy (ustawienia -> Czujniki) - z auto-dopasowaniem,
-  zeby dluzsze wartosci (np. "104") nigdy sie nie ucinaly
-- Wybor producenta: CPU (Auto/Intel/AMD), GPU (Auto/Intel/AMD-Radeon/NVIDIA)
-- Czwarta sledzona wartosc: VRM MOS (temperatura z plyty glownej, ten sam
-  wspolny gradient co CPU/GPU) - w ikonie priorytet CPU > GPU > VRM > WAN
-- Wybor czcionki ikony w trayu (domyslnie Bahnschrift - czytelne cyfry):
-  Segoe UI / Bahnschrift (wbudowana w Windows 10/11) / Dosis / JetBrains Mono
-  (obie dostarczone przez usera, osadzone w binarce - Resources/Dosis.ttf,
-  Resources/JetBrainsMono-Bold.ttf)
-- Ustawialne zakresy gradientu osobno dla temperatury (C) i dla WAN (ms)
-- Ekran powitalny (splash) przy starcie - fade in/hold/fade out (4s), mozna wylaczyc w ustawieniach
-- Klik lewym na ikonie: wykresy (DetailsForm). Prawy klik: menu (Info/Sensory/Ustawienia/Zakoncz).
-- Autostart z Windows (ustawienia -> Ogolne) - przez Harmonogram Zadan, nie zwykly
-  rejestr Run (patrz uwaga nizej)
-- Logowanie odczytow do pliku .csv (ustawienia -> Ogolne, domyslnie WYLACZONE) -
-  srednik jako separator, plik w %APPDATA%\TTMon\readings.csv - Excel otwiera go
-  natywnie jako tabele przy dwukliku, wykresy robi sie identycznie jak z .xlsx.
-  Swiadomie NIE .xlsx - patrz komentarz w ReadingsLogger.cs (ten format trzeba
-  by wczytywac+zapisywac caly przy kazdym dopisywanym wierszu, co przy
-  dlugotrwalym logowaniu zaczeloby zauwazalnie spowalniac appke). UWAGA: plik
-  rosnie bez ograniczen, nie ma rotacji/limitu rozmiaru - do dorobienia jesli
-  okaze sie potrzebne
-- Kontur wokol cyfr w ikonie (ustawienia -> Czujniki, domyslnie WLACZONY) -
-  pomaga na paskach zadan z przezroczystoscia, gdzie same nasycone kolory
-  gradientu czasem gina w tle
-- Tryb ciemny (ustawienia -> Ogolne) - koloruje Ustawienia/Info/Sensory/wykresy
-  na ciemno, wlacznie z ciemnym paskiem tytulowym (DWM, Windows 10 1809+/11) -
-  patrz ThemeHelper.cs
-- "Sensory" w menu - osobne okno z lista WSZYSTKICH czujnikow plyty glownej
-  (temperatury/wentylatory/napiecia), kolumny Wartosc/Min/Max/Sr (z ostatnich
-  180s), checkbox "Ukryj nieaktywne" (filtruje czujniki o wartosci 0, np.
-  niepodpiete zlacza pompy) + wykres wybranego wiersza na dole, wzorowane na
-  zakladce Sensors w GPU-Z (klik wiersz -> wykres pod spodem pokazuje TEGO
-  czujnika historie). Kazdy typ ma inna skale, wiec wykres uzywa auto-zakresu
-  (SparklineChart.AutoRange), nie sztywnego jak przy CPU/GPU/WAN. Layout okna
-  liczony recznie (nie przez Anchor) - patrz komentarz w SensorsForm.cs
-- Prawy klik: Info (branding + wersja + wykryty CPU/GPU/RAM) / Sensory / Ustawienia / Zakoncz
-- Klik lewym na ikonie otwiera male okienko: CPU/GPU/WAN, kolorowa kropka przed kazda wartoscia
-- Czwarta i piata sledzona wartosc: VRM MOS oraz CPU FAN (RPM), obie z toggle w
-  ustawieniach i wlasnym wykresem w okienku podgladu (kolejnosc: CPU/GPU/VRM/
-  CPU FAN/WAN). Priorytet ikony trayu (bez zmian): CPU > GPU > VRM > WAN
-- Kazde okno (Podglad/Info/Sensory/Ustawienia) moze byc otwarte tylko RAZ naraz -
-  kolejne klikniecie aktywuje juz otwarte zamiast tworzyc nowe. Wczesniejszy
-  blad: ShowDialog() blokuje watek WLASNA zagniezdzona petla komunikatow, ktora
-  DALEJ obsluguje klikniecia w tray - kazdy klik w trakcie otwierania otwieral
-  kolejne okno wewnatrz poprzedniego, w nieskonczonosc. Naprawione przejsciem
-  na niemodalne Show() + pojedyncza referencja per typ okna
-  (TrayApplicationContext.ShowOrActivate)
-- Podwojny kontur w ikonie (biala "aureola" + czarny pierscien, nie pojedynczy
-  czarny jak wczesniej) - na przezroczystym pasku zadan tlo pod ikona bywa raz
-  jasne, raz ciemne zaleznie co jest na pulpicie, wiec sam czarny kontur ginal
-  na ciemnym tle tak samo jak wypelnienie. Biale+czarne razem gwarantuja
-  kontrast wzgledem obu skrajnosci jednoczesnie
-- Tooltip na wykresach w tym okienku - najedz mysza, pokaze wartosc i ile sekund
-  temu (np. "72.3C - -42s")
-- Opcja "zawsze na wierzchu" dla okienka z wykresami (ustawienia -> Ogolne)
+## Obsluga
+- **Lewy klik na ikonie** pokazuje i chowa mini okienko. **Prawy klik** otwiera menu,
+  a w nim okno glowne.
+- **Mini okienko**: przesuwa sie chwytajac gdziekolwiek, szerokosc zmienia sie za
+  boczne krawedzie (szerzej = dluzsza historia, do 30 min), dwuklik otwiera okno
+  glowne, prawy klik daje menu.
+- **Okno glowne** ma cztery strony (Ctrl+1 do Ctrl+4, Esc zamyka):
+  - *Podglad*: jeden pas na czujnik, wspolna os czasu 3/10/30 min. Kursor na
+    dowolnym wykresie pokazuje wartosci wszystkich czujnikow z tej samej chwili.
+    Kolejnosc zmienia sie przeciagajac pas za nazwe.
+  - *Czujniki*: wszystko, co zglasza komputer, pogrupowane wedlug urzadzen, z
+    zakresem z 30 min i wyszukiwarka. Gwiazdka (albo dwuklik, spacja) dodaje do
+    podgladu, prawy klik ukrywa.
+  - *Ustawienia*: zmiany dzialaja od razu, Zapisz je utrwala, zamkniecie okna bez
+    zapisu cofa. Zmienione opcje maja kropke.
+  - *Info*: wersja, sprzet, folder z logami.
+- **Ikona** pokazuje jeden wybrany odczyt (CPU, GPU, VRM albo WAN), dymek nad nia
+  dowolny zestaw.
+- **Kolor** oznacza wartosc: od niebieskiego (chlodno) do czerwonego (goraco).
+  Progi dla temperatur i WAN ustawia sie w Ustawieniach, procenty licza sie od
+  0 do 100, pozostale czujniki wedlug wartosci widocznych na wykresie.
+- **Plik CSV** (domyslnie wylaczony): %APPDATA%\TTMon\readings.csv, srednik jako
+  separator, otwiera sie w Excelu. Rosnie bez ograniczen.
+
+## Budowa kodu
+- `AppModel` - wspolny stan (ustawienia, ostatni odczyt, historia) i zdarzenia
+- `TrayApplicationContext` - ikona, timer odczytow, otwieranie okien
+- `SensorReader`, `NicReader`, `WanMonitor` - pomiary (watek roboczy)
+- `MainForm`, `OverviewPage`, `SensorsPage`, `SettingsPage`, `WidgetForm` - okna
+- `Ui`, `Controls`, `ChartPainter` - kolory motywow, kontrolki, wykresy
+- `AppLog`, `SessionGuard` - log i wykrywanie niespodziewanego konca
 
 ## WAZNE ograniczenie: rozmiar ikony w trayu
 Fizycznego rozmiaru slotu ikony w trayu NIE da sie zwiekszyc z poziomu aplikacji -
@@ -156,11 +135,8 @@ interaktywnie (bezpieczniej niz podawanie w linii komend).
   ktos usunie plik, build i tak przejdzie, wybor tej czcionki cicho wroci do
   Segoe UI, patrz EmbeddedFontLoader.cs)
 
-## Stan tego szkieletu - NIE ZWERYFIKOWANE NA ZYWO (od strony nowych funkcji z tej tury)
-Splash, Info z brandingiem, gradient, DPI awareness i dopasowanie tekstu w ikonie
-zostaly potwierdzone dzialajace u usera. Nowe w tej turze - autostart (schtasks),
-osadzony jako resource obrazek (zamiast pliku obok), wylaczanie splasha, 3 poziomy
-rozmiaru ikony, skrypt instalatora - NIE zostaly jeszcze przetestowane.
+## Gdy TTMon sam sie zamknie
 
-## Znane braki / TODO
-- SettingsForm ma reczny layout (bez Designer.cs)
+Logi sa w `%APPDATA%\TTMon\logs\ttmon.log` (okno Info -> **Otworz logi**). Po
+niespodziewanym koncu nastepny start dopisuje tam, co program robil w ostatniej
+chwili, jak dlugo dzialal i co na ten temat zapisal Dziennik zdarzen Windows.

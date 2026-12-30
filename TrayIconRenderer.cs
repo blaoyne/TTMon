@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace TTMon;
 
@@ -17,9 +18,36 @@ public static class TrayIconRenderer
     private const int SourceSizePx = 64;
     private const string DefaultFontFamilyName = "Segoe UI";
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
     // Cache rodzin czcionek - tworzone raz na wybor, nie przy kazdym renderze
     // (Render() jest wolany co kilka sekund przy kazdym odswiezeniu).
     private static readonly Dictionary<TrayFontChoice, FontFamily> FamilyCache = new();
+
+    // KRYTYCZNE - realny wyciek zasobow zlapany na zywo (appka padala po
+    // godzinie bezczynnosci): Icon.FromHandle(hIcon), ktorego uzywamy nizej,
+    // NIE przejmuje wlasnosci natywnego uchwytu HICON - samo Icon.Dispose()
+    // na takiej ikonie NIC nie zwalnia na poziomie systemu (udokumentowane w
+    // .NET: trzeba recznie wywolac Win32 DestroyIcon). Kazde odswiezenie
+    // ikony w trayu (domyslnie co 2 sekundy) tworzylo NOWY uchwyt GDI i NIGDY
+    // go nie zwalnialo - po ~1800 odswiezeniach (godzina) wyczerpywalo to
+    // limit uchwytow procesu i cala appka padala z "A generic error occurred
+    // in GDI+". Wywolujacy MUSI uzywac tej metody zamiast Icon.Dispose()
+    // bezposrednio, kiedy zastepuje stara ikone nowa.
+    public static void ReleaseIcon(Icon? icon)
+    {
+        if (icon == null) return;
+        try
+        {
+            DestroyIcon(icon.Handle);
+        }
+        catch
+        {
+            // Uchwyt juz niewazny/zwolniony - nic wiecej do zrobienia
+        }
+        icon.Dispose();
+    }
 
     // Kazdy poziom ma wlasny docelowy rozmiar i wlasny sufit bezpieczenstwa
     // (dla dlugich tekstow typu "104") - patrz historia w README/rozmowie,
@@ -34,15 +62,22 @@ public static class TrayIconRenderer
 
     public static Icon Render(string text, Color color, IconSizeLevel sizeLevel, TrayFontChoice fontChoice, bool outline, bool backgroundPlate, IconColorMode colorMode)
     {
+        using var bmp = RenderBitmap(text, color, sizeLevel, fontChoice, outline, backgroundPlate, colorMode);
+        return Icon.FromHandle(bmp.GetHicon());
+    }
+
+    // Ten sam obraz jako bitmapa (podglad w Ustawieniach); zwalnia wolajacy
+    public static Bitmap RenderBitmap(string text, Color color, IconSizeLevel sizeLevel, TrayFontChoice fontChoice, bool outline, bool backgroundPlate, IconColorMode colorMode)
+    {
         if (colorMode == IconColorMode.ColoredBackground)
             return RenderColoredBackground(text, color, sizeLevel, fontChoice);
 
         return RenderColoredText(text, color, sizeLevel, fontChoice, outline, backgroundPlate);
     }
 
-    private static Icon RenderColoredText(string text, Color color, IconSizeLevel sizeLevel, TrayFontChoice fontChoice, bool outline, bool backgroundPlate)
+    private static Bitmap RenderColoredText(string text, Color color, IconSizeLevel sizeLevel, TrayFontChoice fontChoice, bool outline, bool backgroundPlate)
     {
-        using var bmp = new Bitmap(SourceSizePx, SourceSizePx);
+        var bmp = new Bitmap(SourceSizePx, SourceSizePx);
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -108,8 +143,7 @@ public static class TrayIconRenderer
             g.FillPath(brush, path);
         }
 
-        nint hIcon = bmp.GetHicon();
-        return Icon.FromHandle(hIcon);
+        return bmp;
     }
 
     // Tryb "kolorowe tlo": zamiast walczyc z nieznanym tlem paska zadan, SAMI
@@ -117,9 +151,9 @@ public static class TrayIconRenderer
     // gradientu, a tekst dobiera sie automatycznie na czarny/bialy w
     // zaleznosci od jasnosci TEJ plyty (luminancja Rec. 709), wiec zawsze
     // kontrastuje z gwarancja, bez zgadywania co jest pod spodem na pulpicie.
-    private static Icon RenderColoredBackground(string text, Color bgColor, IconSizeLevel sizeLevel, TrayFontChoice fontChoice)
+    private static Bitmap RenderColoredBackground(string text, Color bgColor, IconSizeLevel sizeLevel, TrayFontChoice fontChoice)
     {
-        using var bmp = new Bitmap(SourceSizePx, SourceSizePx);
+        var bmp = new Bitmap(SourceSizePx, SourceSizePx);
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -156,8 +190,7 @@ public static class TrayIconRenderer
             g.FillPath(brush, path);
         }
 
-        nint hIcon = bmp.GetHicon();
-        return Icon.FromHandle(hIcon);
+        return bmp;
     }
 
     // Standardowa percepcyjna luminancja (Rec. 709) - dokladniejsza niz prosta
@@ -221,7 +254,8 @@ public static class TrayIconRenderer
         }
         catch
         {
-            family = new FontFamily(DefaultFontFamilyName);
+            // GenericSansSerif jest zawsze - brak Segoe UI nie moze zatrzymac startu
+            family = FontFamily.GenericSansSerif;
         }
 
         FamilyCache[choice] = family;

@@ -37,6 +37,15 @@ public enum TrayFontChoice
 // caly problem nieznanego tla, bo my sami definiujemy jedyne tlo jakie sie liczy.
 public enum IconColorMode { ColoredText, ColoredBackground }
 
+// Jednostka przesylu danych w sieci: MB/s (megabajty) lub Mb/s (megabity)
+public enum NetworkSpeedUnit { MBps, Mbps }
+
+// Co pokazuje ikona w trayu
+public enum IconSource { Cpu, Gpu, Vrm, Wan }
+
+// Krawedz ekranu do ktorej przylega mini okienko
+public enum WindowEdgeStick { None, Left, Right, Top, Bottom }
+
 public class AppSettings
 {
     public AppLanguage Language { get; set; } = AppLanguage.PL;
@@ -46,6 +55,28 @@ public class AppSettings
     public bool ShowWan { get; set; } = true;
     public bool ShowVrm { get; set; } = true;
     public bool ShowCpuFan { get; set; } = true;
+    public bool ShowCpuLoad { get; set; } = true;
+    public bool ShowNetworkThroughput { get; set; } = false;
+
+    // Co pokazuje ikona. null = plik sprzed 0.23, gdzie ikona brala pierwszy
+    // wlaczony odczyt z listy CPU > GPU > VRM > WAN (patrz Normalize)
+    public IconSource? IconSource { get; set; }
+
+    // null/pusty = "Auto" (karta z najwiekszym ruchem)
+    public string? NetworkAdapterName { get; set; }
+
+    public NetworkSpeedUnit NetworkSpeedUnit { get; set; } = NetworkSpeedUnit.MBps;
+
+    // Klucze ("Nazwa (Jednostka)") czujnikow zaznaczonych w oknie Sensory do
+    // pokazania rowniez w okienku podgladu (DetailsForm) - patrz SensorsForm.cs
+    public List<string> PinnedSensors { get; set; } = new();
+
+    // Klucze czujnikow jawnie ukrytych przez usera (prawy klik w oknie Sensory) -
+    // NIE oparte na aktualnej wartosci (poprzednie podejscie "ukryj wartosc 0"
+    // migotalo, bo niektore sensory fluktuuja wokol zera miedzy odczytami)
+    public List<string> HiddenSensors { get; set; } = new();
+
+    public GradientPreset GradientPreset { get; set; } = GradientPreset.Classic;
 
     public CpuVendorPreference PreferredCpuVendor { get; set; } = CpuVendorPreference.Auto;
     public GpuVendorPreference PreferredGpuVendor { get; set; } = GpuVendorPreference.Auto;
@@ -57,10 +88,29 @@ public class AppSettings
     public bool DetailsAlwaysOnTop { get; set; } = false;
     public int? DetailsWindowX { get; set; }
     public int? DetailsWindowY { get; set; }
+    public int? DetailsWindowWidth { get; set; }
+
+    // Okno glowne: polozenie i rozmiar w pikselach oraz zakres wykresow
+    public int[]? MainWindowBounds { get; set; }
+    public int OverviewMinutes { get; set; } = 3;
+
+    // Do 0.22 WAN dokladal sie do podgladu sam, bez wpisu na liscie. Od 0.23
+    // to zwykly wpis (gwiazdka), wiec raz dopisujemy go do starych ustawien.
+    public bool WanPinMigrated { get; set; }
+    public WindowEdgeStick DetailsWindowEdgeStick { get; set; } = WindowEdgeStick.None;
     public bool IconOutline { get; set; } = true;
     public bool IconBackgroundPlate { get; set; } = true;
     public IconColorMode IconColorMode { get; set; } = IconColorMode.ColoredText;
     public bool DarkMode { get; set; } = false;
+
+    // Czy kreator pierwszego uruchomienia juz przeszedl - jesli false, pokazuje
+    // sie raz przy starcie (patrz SetupWizardForm.cs / TrayApplicationContext)
+    public bool SetupCompleted { get; set; } = false;
+
+    // Przezroczystosc okienka podgladu (40-100%) - suwak jest W SAMYM oknie
+    // podgladu (nad przyciskiem Zamknij), to pole to tylko trwaly zapis
+    // ostatnio ustawionej wartosci
+    public int DetailsOpacityPercent { get; set; } = 100;
 
     // Adres pingowany do pomiaru opoznienia WAN (musi odpowiadac na ICMP)
     public string WanPingHost { get; set; } = "1.1.1.1";
@@ -90,21 +140,173 @@ public class AppSettings
             {
                 var json = File.ReadAllText(SettingsPath);
                 var loaded = JsonSerializer.Deserialize<AppSettings>(json);
-                if (loaded != null) return loaded;
+                if (loaded != null)
+                {
+                    loaded.Normalize();
+                    return loaded;
+                }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Uszkodzony/niekompatybilny plik ustawien - wracamy do domyslnych
+            // Uszkodzony plik: wracamy do domyslnych, ale stary zachowujemy obok -
+            // inaczej pierwszy zapis bezpowrotnie skasowalby ustawienia usera.
+            AppLog.Error("wczytanie ustawien", ex);
+            try { File.Copy(SettingsPath, SettingsPath + ".uszkodzony", overwrite: true); } catch { /* trudno */ }
         }
-        return new AppSettings();
+        var defaults = new AppSettings();
+        defaults.Normalize();
+        return defaults;
     }
 
-    public void Save()
+    // Recznie edytowany albo starszy plik moze miec null-e i wartosci, na ktorych
+    // WinForms rzuca wyjatek juz przy starcie (np. Timer.Interval = 0).
+    private void Normalize()
+    {
+        PinnedSensors ??= new();
+        HiddenSensors ??= new();
+        if (string.IsNullOrWhiteSpace(WanPingHost)) WanPingHost = "1.1.1.1";
+        RefreshIntervalMs = Math.Clamp(RefreshIntervalMs, 500, 60000);
+        DetailsOpacityPercent = Math.Clamp(DetailsOpacityPercent, 40, 100);
+        if (!(TempGradientMaxC > TempGradientMinC)) TempGradientMaxC = TempGradientMinC + 1;
+        if (WanGradientMaxMs <= WanGradientMinMs) WanGradientMaxMs = WanGradientMinMs + 1;
+        if (OverviewMinutes is not (3 or 10 or 30)) OverviewMinutes = 3;
+        if (MainWindowBounds is { Length: not 4 }) MainWindowBounds = null;
+
+        IconSource ??= ShowCpu ? TTMon.IconSource.Cpu : ShowGpu ? TTMon.IconSource.Gpu
+            : ShowVrm ? TTMon.IconSource.Vrm : ShowWan ? TTMon.IconSource.Wan : TTMon.IconSource.Cpu;
+
+        if (!WanPinMigrated)
+        {
+            WanPinMigrated = true;
+            if (SetupCompleted && ShowWan && !PinnedSensors.Contains(AppModel.WanKey)) PinnedSensors.Add(AppModel.WanKey);
+        }
+    }
+
+    // Do 0.21 czujniki taktowania, mocy itd. nie mialy jednostki i ich klucz
+    // konczyl sie na "()". Teraz maja (MHz, W...), wiec przepisujemy zapisane
+    // klucze na nowe - bez tego zniknelyby z podgladu.
+    public void MigrateUnitlessKeys(IEnumerable<SensorInfo> sensors)
+    {
+        bool IsOld(string key) => key.EndsWith(" ()", StringComparison.Ordinal);
+        if (!PinnedSensors.Any(IsOld) && !HiddenSensors.Any(IsOld)) return;
+
+        var byOldKey = sensors.Where(s => s.Unit.Length > 0)
+            .ToLookup(s => $"{s.Name} ()", s => s.Key);
+        string[] knownUnits = { " (MHz)", " (W)", " (MB)", " (A)", " (x)" };
+        IEnumerable<string> Candidates(string key) =>
+            byOldKey[key].Where(k => knownUnits.Any(u => k.EndsWith(u, StringComparison.Ordinal)));
+
+        PinnedSensors = PinnedSensors.Select(k => IsOld(k) ? Candidates(k).FirstOrDefault() ?? k : k).Distinct().ToList();
+        HiddenSensors = HiddenSensors.SelectMany(k => IsOld(k) ? Candidates(k).DefaultIfEmpty(k) : new[] { k }).Distinct().ToList();
+        Save();
+    }
+
+    // ---- Podglad zmian "na zywo" (okno Ustawienia) -------------------------
+    //
+    // Okno Ustawienia zapisuje zmiany prosto do TEGO obiektu (zeby ikona,
+    // wykresy i otwarte okna reagowaly od razu), ale zapis na dysk nastepuje
+    // dopiero po kliknieciu Zapisz. BeginPreview() zapamietuje wartosci
+    // sprzed zmian: RevertPreview() je przywraca (zamkniecie bez zapisu), a
+    // Save() wywolany przez INNE okno w trakcie podgladu (np. zapis pozycji
+    // okna podgladu) zapisuje wartosci z baseline, nie niezatwierdzone zmiany.
+    //
+    // Autostart to zadanie w Harmonogramie, nie pole tutaj - zmienia sie przy Zapisz.
+    private static readonly string[] PreviewProperties =
+    {
+        nameof(ShowCpu), nameof(ShowGpu), nameof(ShowWan), nameof(ShowVrm),
+        nameof(ShowCpuFan), nameof(ShowCpuLoad), nameof(ShowNetworkThroughput),
+        nameof(NetworkAdapterName), nameof(NetworkSpeedUnit), nameof(GradientPreset),
+        nameof(PreferredCpuVendor), nameof(PreferredGpuVendor), nameof(IconSize),
+        nameof(TrayFont), nameof(DetailsAlwaysOnTop), nameof(DetailsWindowEdgeStick),
+        nameof(IconOutline), nameof(IconBackgroundPlate), nameof(IconColorMode),
+        nameof(DarkMode), nameof(Language), nameof(ShowSplash), nameof(EnableLogging),
+        nameof(IconSource), nameof(DetailsOpacityPercent), nameof(WanPingHost), nameof(TempGradientMinC),
+        nameof(TempGradientMaxC), nameof(WanGradientMinMs), nameof(WanGradientMaxMs),
+    };
+
+    private AppSettings? _previewBaseline;
+
+    // Czy pole rozni sie od zapisanego (znacznik przy opcji w Ustawieniach)
+    public bool IsChanged(string property)
+    {
+        if (_previewBaseline == null) return false;
+        var p = typeof(AppSettings).GetProperty(property)!;
+        return !Equals(p.GetValue(this), p.GetValue(_previewBaseline));
+    }
+
+    public int ChangedCount => PreviewProperties.Count(IsChanged);
+
+    public void BeginPreview() => _previewBaseline = CloneViaJson();
+
+    // Zmiany zatwierdzone (po Zapisz) - baseline juz niepotrzebny
+    public void CommitPreview() => _previewBaseline = null;
+
+    public void RevertPreview()
+    {
+        if (_previewBaseline == null) return;
+        CopyPreviewPropertiesFrom(_previewBaseline);
+        _previewBaseline = null;
+    }
+
+    private AppSettings CloneViaJson() =>
+        JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this)) ?? new AppSettings();
+
+    private void CopyPreviewPropertiesFrom(AppSettings source)
+    {
+        foreach (var name in PreviewProperties)
+        {
+            var property = typeof(AppSettings).GetProperty(name)!;
+            property.SetValue(this, property.GetValue(source));
+        }
+    }
+
+    // Zmiana zrobiona POZA strona Ustawienia (menu mini okienka): ma zostac
+    // zapisana od razu, takze gdy na tamtej stronie sa niezapisane zmiany.
+    public void SaveNow(Action change)
+    {
+        change();
+        if (_previewBaseline is { } baseline)
+            baseline.DetailsAlwaysOnTop = DetailsAlwaysOnTop;
+        Save();
+    }
+
+    // Zwraca false, gdy zapis sie nie udal (szczegoly w logu). Nie rzuca -
+    // wolane m.in. przy zamykaniu okien, gdzie wyjatek nie ma kto obsluzyc.
+    public bool Save()
+    {
+        try
+        {
+            Write();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("zapis ustawien", ex);
+            return false;
+        }
+    }
+
+    private void Write()
     {
         var dir = Path.GetDirectoryName(SettingsPath)!;
         Directory.CreateDirectory(dir);
-        var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(SettingsPath, json);
+
+        // W trakcie podgladu zapisujemy wartosci sprzed podgladu, nie te
+        // niezatwierdzone (patrz komentarz wyzej).
+        var toWrite = this;
+        if (_previewBaseline != null)
+        {
+            toWrite = CloneViaJson();
+            toWrite.CopyPreviewPropertiesFrom(_previewBaseline);
+        }
+
+        var json = JsonSerializer.Serialize(toWrite, new JsonSerializerOptions { WriteIndented = true });
+
+        // Najpierw plik obok, potem podmiana: zanik zasilania w trakcie zapisu
+        // zostawia stary, caly plik zamiast obcietego.
+        var temp = SettingsPath + ".tmp";
+        File.WriteAllText(temp, json);
+        File.Move(temp, SettingsPath, overwrite: true);
     }
 }

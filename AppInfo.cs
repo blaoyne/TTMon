@@ -6,7 +6,29 @@ public static class AppInfo
     public const string Tagline = "CPU/GPU/WAN Delay Tray Monitor";
     public const string Author = "Blaoyne";
 
-    public const string Version = "0.16-beta";
+    public const string Version = "1.0.0";
+
+    // Czy proces dziala z uprawnieniami administratora. Bez tego
+    // LibreHardwareMonitorLib nie ma dostepu do rejestrow CPU (temperatura) ani
+    // do ukladow Super I/O plyty (wentylatory, napiecia) - te czujniki zwracaja
+    // n/a. Build Debug celowo uruchamia sie BEZ admina (app.debug.manifest),
+    // wiec uzywamy tego do pokazania wyraznej informacji w oknach.
+    public static bool IsElevated
+    {
+        get
+        {
+            try
+            {
+                using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                return new System.Security.Principal.WindowsPrincipal(identity)
+                    .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return true; // nie umiemy sprawdzic - nie straszymy usera ostrzezeniem
+            }
+        }
+    }
 
     // Uwaga: to jest data ostatniej modyfikacji pliku .exe na dysku, nie
     // "prawdziwa" data kompilacji osadzona przez kompilator (.NET domyslnie

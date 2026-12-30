@@ -7,20 +7,20 @@ namespace TTMon;
 // skladania pakietow ICMP - fabryczny Ping z .NET jest sprawdzony i stabilny.
 public sealed class WanMonitor
 {
-    private readonly Ping _ping = new();
-
     public async Task<int?> MeasureLatencyMsAsync(string host, int timeoutMs = 1500)
     {
         try
         {
-            var reply = await _ping.SendPingAsync(host, timeoutMs);
-            if (reply.Status == IPStatus.Success)
-                return (int)reply.RoundtripTime;
-            return null; // timeout / brak odpowiedzi = traktujemy jako "offline"
+            // Nowy obiekt na kazdy pomiar: jeden wspoldzielony rzuca wyjatek,
+            // gdy poprzedni pomiar jeszcze trwa (np. wolny DNS), i pokazywal
+            // wtedy falszywy "brak".
+            using var ping = new Ping();
+            var reply = await ping.SendPingAsync(host, timeoutMs);
+            return reply.Status == IPStatus.Success ? (int)reply.RoundtripTime : null;
         }
         catch
         {
-            return null;
+            return null; // brak sieci / zly adres = "offline"
         }
     }
 }

@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>TTMon</AssemblyName>
     <RootNamespace>TTMon</RootNamespace>
-    <Version>0.16.0-beta</Version>
+    <Version>1.0.0</Version>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <!-- Nowoczesny sposob (.NET 6+) - zamiast recznego XML w manifescie,
          ktory kolidowal z tym mechanizmem (ostrzezenie WFAC010) -->
@@ -32,6 +32,12 @@
   <ItemGroup>
     <!-- Wymaga dostępu do nuget.org przy pierwszym `dotnet restore` -->
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Okna sprzed 0.23, zastapione przez MainForm/WidgetForm. Wykluczone na
+         wypadek, gdyby zostaly w folderze po rozpakowaniu nowej wersji na wierzch. -->
+    <Compile Remove="DetailsForm.cs;SensorsForm.cs;PinnedSensorsForm.cs;SettingsForm.cs;InfoForm.cs;SparklineChart.cs;ThemeHelper.cs" />
   </ItemGroup>
 
   <ItemGroup>
