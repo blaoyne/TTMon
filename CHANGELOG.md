@@ -1,5 +1,12 @@
 # Dziennik zmian TTMon
 
+## 1.2.0
+### Dodano
+- **Wartosci pod kursorem w mini okienku** - dymek z wartoscia i godzina, kreska
+  i kropki na wszystkich wykresach, a liczby po lewej pokazuja te sama chwile.
+### Zmieniono
+- Mini okienko rysuje wykresy raz na odczyt, a nie przy kazdym odswiezeniu.
+
 ## 1.1.0
 ### Dodano
 - **Historia wykresow na dysku** - czujniki z gwiazdka zapisuja sie co minute (min,

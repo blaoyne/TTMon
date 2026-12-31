@@ -6,7 +6,7 @@ public static class AppInfo
     public const string Tagline = "CPU/GPU/WAN Delay Tray Monitor";
     public const string Author = "Blaoyne";
 
-    public const string Version = "1.1.0";
+    public const string Version = "1.2.0";
 
     // Czy proces dziala z uprawnieniami administratora. Bez tego
     // LibreHardwareMonitorLib nie ma dostepu do rejestrow CPU (temperatura) ani

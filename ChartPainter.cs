@@ -14,7 +14,13 @@ public static class ChartPainter
     private static readonly TimeSpan MaxGap = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan MaxMinuteGap = TimeSpan.FromMinutes(3);
 
-    public readonly record struct Result(bool HasData, float Min, float Max, float Avg);
+    public readonly record struct Result(bool HasData, float Min, float Max, float Avg)
+    {
+        // Zakres osi Y, zeby okno moglo postawic kropke dokladnie na linii
+        public float Low { get; init; }
+        public float High { get; init; }
+        public float Y(RectangleF plot, float v) => High > Low ? plot.Bottom - (v - Low) / (High - Low) * plot.Height : plot.Bottom;
+    }
 
     private readonly record struct P(DateTime Time, float Min, float Max, float Avg, bool Coarse);
 
@@ -42,6 +48,7 @@ public static class ChartPainter
 
         var (colorLow, colorHigh) = model.ColorRange(key, min, max);
         var (low, high) = PlotRange(min, max, colorHigh - colorLow);
+        result = result with { Low = low, High = high };
         float Y(float v) => plot.Bottom - (v - low) / (high - low) * plot.Height;
         float X(DateTime t) => Math.Clamp(plot.Right - (float)((now - t) / window) * plot.Width, plot.Left, plot.Right);
 
@@ -203,6 +210,21 @@ public static class ChartPainter
         }
         var pad = (max - min) * 0.06f;
         return (min - pad, max + pad);
+    }
+
+    // Probka najblizsza danej chwili (krotkie zakresy); null = w tym miejscu
+    // wykres ma przerwe
+    public static HistorySample? SampleAt(AppModel model, DateTime when)
+    {
+        HistorySample? best = null;
+        var bestGap = MaxMinuteGap;
+        var samples = model.History.Samples;
+        for (int i = samples.Count - 1; i >= 0 && samples[i].Timestamp >= when - MaxMinuteGap; i--)
+        {
+            var gap = (samples[i].Timestamp - when).Duration();
+            if (gap < bestGap && gap < (samples[i].Coarse ? MaxMinuteGap / 2 : MaxGap / 2)) (best, bestGap) = (samples[i], gap);
+        }
+        return best;
     }
 
     // Wartosc najblizsza danej chwili (pod kursorem); null = brak danych w poblizu
